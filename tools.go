@@ -42,6 +42,11 @@ type inverse struct {
 	Inverse bool `json:"inverse,omitempty" jsonschema:"swap fg and bg as the terminal shows them, so the terminal's own colours follow dark and light themes (e.g. subpixels lit in the terminal's background colour on its foreground colour); only matters when fg or bg is default (with two exact colours it's the same as swapping them). Cells drawn get it, or lose it when false; subpixels only with edit both"`
 }
 
+// Blink, for characters and subpixels
+type blink struct {
+	Blink bool `json:"blink,omitempty" jsonschema:"the cells drawn blink (SGR 5, slow blink): the terminal shows and hides their ink (characters, lit subpixels) about once a second, the paper stays. It is per cell: all of a cell's lit subpixels blink together. Some terminals never blink, so the art must read well without it. Cells drawn get it, or lose it when false; not with edit paper. To change it on cells already drawn use set_blink"`
+}
+
 type colors struct {
 	editing
 	FG string `json:"fg,omitempty" jsonschema:"foreground colour: #rrggbb, default (the default) or keep (each cell keeps its own)"`
@@ -66,6 +71,7 @@ type viewArgs struct {
 	region
 	CellPx   int  `json:"cell_px,omitempty" jsonschema:"cell width in image pixels (default: the editor's cell width, see get_state's display.cell_px; reduced to keep the image within 1600 px)"`
 	NoRulers bool `json:"no_rulers,omitempty" jsonschema:"leave out the coordinate rulers and the lines every 10 cells"`
+	BlinkOff bool `json:"blink_off,omitempty" jsonschema:"show blinking cells in the other frame of their blink, without their ink (default: with it). The image never shows which cells blink: read_region's cells format does"`
 	display
 }
 
@@ -79,7 +85,7 @@ type display struct {
 type readArgs struct {
 	region
 	pixels
-	Format string `json:"format,omitempty" jsonschema:"text (the default): one line per row; subpixels: one line per subpixel row (2, 3 or 4 per cell row, by pixels), 2 chars per cell, # set, . clear, + a cell holding a character; cells: JSON for every non-blank cell with its char, colours, and bold / inverse when set"`
+	Format string `json:"format,omitempty" jsonschema:"text (the default): one line per row; subpixels: one line per subpixel row (2, 3 or 4 per cell row, by pixels), 2 chars per cell, # set, . clear, + a cell holding a character; cells: JSON for every non-blank cell with its char, colours, and bold / inverse / blink when set"`
 }
 
 type bitmapArgs struct {
@@ -89,6 +95,7 @@ type bitmapArgs struct {
 	pixels
 	otherInk
 	inverse
+	blink
 	colors
 }
 
@@ -98,6 +105,7 @@ type strokesArgs struct {
 	pixels
 	otherInk
 	inverse
+	blink
 	colors
 }
 
@@ -108,6 +116,7 @@ type symbolsArgs struct {
 		Char string `json:"char" jsonschema:"one character; wide ones (emoji, CJK) take this cell and the next"`
 	} `json:"items"`
 	inverse
+	blink
 	colors
 }
 
@@ -117,6 +126,7 @@ type textArgs struct {
 	Text string `json:"text" jsonschema:"text to write from (x, y), which must be on the canvas; each line starts again at x on the next row; text past the right or bottom edge is left out (the reply says how much)"`
 	bold
 	inverse
+	blink
 	colors
 }
 
@@ -127,6 +137,7 @@ type boxArgs struct {
 	pixels
 	otherInk
 	inverse
+	blink
 	colors
 }
 
@@ -136,6 +147,7 @@ type ellipseArgs struct {
 	pixels
 	otherInk
 	inverse
+	blink
 	colors
 }
 
@@ -146,7 +158,14 @@ type lineArgs struct {
 	pixels
 	otherInk
 	inverse
+	blink
 	colors
+}
+
+type blinkArgs struct {
+	rect
+	editing
+	Blink bool `json:"blink,omitempty" jsonschema:"true: the cells with ink (a character or lit subpixels) blink; false (the default): none of them does"`
 }
 
 type fillArgs struct {
@@ -301,11 +320,13 @@ func addTools(s *mcp.Server, l *link) {
 	relay[lineArgs](s, l, "draw_line",
 		"Draw a line of box-drawing characters from (x1, y1) to (x2, y2), like the Line tool: straight, or if both x and y differ a Z of three straight legs, the middle one halfway (horizontal-vertical-horizontal when at least as wide as tall, else vertical-horizontal-vertical). Ends on another line join it (╠, ┯). Both ends must be on the canvas. Style subpixel draws a straight line of subpixels between subpixel points instead.")
 	relay[fillArgs](s, l, "fill",
-		"Fill an area, like the Fill tool: from (sx, sy) it spreads to the subpixels that look the same (lit or unlit alike, showing the same colour; an unlit area also over the unlit subpixels of drawn cells showing bg; unlit areas connect up, down, left and right, lit ones also diagonally); other colours stop it. Cells holding a character count as lit in their fg: a fill started on lit subpixels or a character takes in touching ones of its colour, and they stop a fill of unlit subpixels. What it does follows edit: ink lights the area in fg, leaving out cells where that would repaint other lit subpixels (a line of another colour through them), bounded by lit subpixels and characters alone; both (the default) gives the area bg, then fg, and the cells along a line of another colour take fg as paper where the area covers all their unlit subpixels (solid up to the line); paper floods the connected cells of the same paper with bg. Text style (bold, inverse) is left as it is.")
+		"Fill an area, like the Fill tool: from (sx, sy) it spreads to the subpixels that look the same (lit or unlit alike, showing the same colour; an unlit area also over the unlit subpixels of drawn cells showing bg; unlit areas connect up, down, left and right, lit ones also diagonally); other colours stop it. Cells holding a character count as lit in their fg: a fill started on lit subpixels or a character takes in touching ones of its colour, and they stop a fill of unlit subpixels. What it does follows edit: ink lights the area in fg, leaving out cells where that would repaint other lit subpixels (a line of another colour through them), bounded by lit subpixels and characters alone; both (the default) gives the area bg, then fg, and the cells along a line of another colour take fg as paper where the area covers all their unlit subpixels (solid up to the line); paper floods the connected cells of the same paper with bg. Text style (bold, inverse, blink) is left as it is.")
+	relay[blinkArgs](s, l, "set_blink",
+		"Make the cells in the rectangle (x1, y1)-(x2, y2), cells inclusive, blink, or stop them: only that changes, their content and colours stay. For blink see the draw tools' blink.")
 	relay[copyArgs](s, l, "copy_region",
 		"Copy or move the rectangle (x1, y1)-(x2, y2), inclusive, to (to_x, to_y), like Select with copy/cut and paste.")
 	relay[importArgs](s, l, "import_ansi",
-		"Paste ANSI text, or load it as the whole canvas. Understands SGR colours (the 16 basic ones, 256-colour in the xterm palette, 24-bit), bold and inverse; other escape sequences are dropped.")
+		"Paste ANSI text, or load it as the whole canvas. Understands SGR colours (the 16 basic ones, 256-colour in the xterm palette, 24-bit), bold, inverse and blink; other escape sequences are dropped.")
 	relay[imageArgs](s, l, "import_image",
 		"Place a picture as cells, like pasting an image into the editor: scaled, each cell given the two colours that best fit its subpixels (see pixels), and dithered. Transparent areas leave the canvas as it is.")
 	relay[exportArgs](s, l, "export",

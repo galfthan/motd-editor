@@ -122,6 +122,9 @@ function rectMinus(a, b) {
     return parts;
 }
 
+// How long a blinking cell's ink shows, and then hides, in the preview
+const BLINK_MS = 500;
+
 // Normalised rect { x1, y1, x2, y2 } spanning two points
 function normRect(a, b) {
     return {
@@ -146,6 +149,14 @@ class CanvasRenderer {
         this.view = 'both';
         this.editOverride = null;
         this.inverse = false;
+        this.blink = false;         // drawn cells blink (see applyCurrentColors)
+        // How blinking cells show (see setBlinkPreview): 'play' (blinking),
+        // or paused with their ink 'on' or 'off'
+        this.blinkPreview = 'on';
+        this.blinkHidden = false;   // their ink is hidden right now
+        this.blinkMarks = true;     // they are marked (while paused)
+        this._blinkTimer = null;
+        this.onSelection = null;    // called when a selection is made or dropped (the toolbar)
         this.isDrawing = false;
         this.lastPoint = null;     // Previous point of a draw/erase/symbol stroke
         this.toolbar = null; // Set by app.js
@@ -664,7 +675,7 @@ class CanvasRenderer {
     // text style (not in the paper view). `style`: 'text' (bold and
     // inverse: bold only shows in text), 'char' (inverse: glyphs, box
     // drawing), 'block' (inverse, see blockInverse), 'plain' or null (left
-    // as it is).
+    // as it is). Blink goes with all of them but null.
     applyCurrentColors(cell, style = 'text') {
         const ink = this.inkColor(), paper = this.paperColor();
         if (!ink.keep) cell.fg = { ...ink };
@@ -672,6 +683,7 @@ class CanvasRenderer {
         if (style !== null && this.editView() !== 'paper') {
             cell.bold = style === 'text' && this.bold;
             cell.inverse = style === 'text' || style === 'char' ? this.inverse : style === 'block' && this.blockInverse();
+            cell.blink = this.blink;
         }
     }
 
@@ -817,6 +829,70 @@ class CanvasRenderer {
         }
         this._pixelRatioQuery = window.matchMedia(`(resolution: ${this._dpr}dppx)`);
         this._pixelRatioQuery.addEventListener('change', this._onPixelRatioChange);
+    }
+
+    // --- Blink ---
+
+    // Preview blinking cells: 'play' shows and hides their ink as a terminal
+    // does, 'on' and 'off' are the two frames of that, still, with the
+    // blinking cells marked
+    setBlinkPreview(mode) {
+        this.blinkPreview = mode;
+        clearInterval(this._blinkTimer);
+        this._blinkTimer = mode !== 'play' ? null : setInterval(() => {
+            if (document.hidden) return;
+            this.blinkHidden = !this.blinkHidden;
+            this.redrawBlinkCells();
+        }, BLINK_MS);
+        this.blinkHidden = mode === 'off';
+        this.blinkMarks = mode !== 'play';
+        this._pasteImages.clear();   // drawn with the old marks
+        this._pastePreviewKey = null;
+        this.redrawBlinkCells();
+    }
+
+    redrawBlinkCells() {
+        if (!this.ctx) return;
+        for (let y = 0; y < this.canvas.height; y++) {
+            const row = this.canvas.cells[y];
+            for (let x = 0; x < row.length; x++) {
+                if (row[x].blink && row[x].type !== 'wide-tail') this.drawCell(x, y);
+            }
+        }
+    }
+
+    // Make the cells in a rect blink, or stop: nothing else about them
+    // changes. Cells with no ink have nothing to blink and aren't made to.
+    // Returns how many changed.
+    setBlink({ x1, y1, x2, y2 }, on) {
+        let changed = 0;
+        for (let y = y1; y <= y2; y++) {
+            const row = this.canvas.cells[y];
+            for (let x = x1; x <= x2; x++) {
+                // A wide char blinks as a whole: its head and tail
+                const hx = row[x].type === 'wide-tail' && x > 0 ? x - 1 : x, head = row[hx];
+                if (!!head.blink === on || (on && cellToChar(head) === ' ')) continue;
+                const tx = isWideHead(head) && hx + 1 < row.length ? hx + 1 : hx;
+                this.beforeChange(hx, y, tx, y);
+                head.blink = row[tx].blink = on;
+                changed++;
+            }
+        }
+        if (changed) this.updateCellRect(x1, y1, x2, y2);
+        return changed;
+    }
+
+    // The cells of the selection (a subpixel one: the cells it touches), or null
+    selectedCells() {
+        return this.selection || (this.subpixelSelection && subpixelToCellRect(this.subpixelSelection));
+    }
+
+    // setBlink for the selection, as one undo step (blink is ink: not in
+    // the paper view)
+    blinkSelection(on) {
+        const rect = this.selectedCells();
+        if (!rect || this.editView() === 'paper') return 0;
+        return this.recordEdit(on ? 'Blink on' : 'Blink off', () => this.setBlink(rect, on));
     }
 
     // Show or hide the grid. It is painted over the cells' outermost pixel,
@@ -1031,8 +1107,9 @@ class CanvasRenderer {
         ctx.fillStyle = bg;
         ctx.fillRect(...g.rect);
 
+        // A blinking cell's ink comes and goes (see setBlinkPreview)
         const char = cellToChar(cell);
-        if (char !== ' ' && this.view !== 'paper') {
+        if (char !== ' ' && this.view !== 'paper' && !(cell.blink && this.blinkHidden)) {
             const code = char.codePointAt(0);
             ctx.save();
             ctx.beginPath();
@@ -1048,6 +1125,28 @@ class CanvasRenderer {
                 this.drawGlyph(char, g, cell.bold);
             }
             ctx.restore();
+        }
+
+        // Paused, a blinking cell has a mark in its top right corner: a
+        // light triangle with a dark edge, to show on any colours
+        if (cell.blink && this.blinkMarks && this.view !== 'paper') {
+            const [x0, y0, w, h] = g.rect, s = Math.max(3, Math.round(Math.min(w, h) * 0.25));
+            ctx.setTransform(1, 0, 0, 1, 0, 0);
+            ctx.beginPath();
+            ctx.moveTo(x0 + w - s, y0);
+            ctx.lineTo(x0 + w, y0);
+            ctx.lineTo(x0 + w, y0 + s);
+            ctx.closePath();
+            ctx.fillStyle = '#fff';
+            ctx.fill();
+            ctx.beginPath();
+            ctx.moveTo(x0 + w - s - 1, y0);
+            ctx.lineTo(x0 + w, y0 + s + 1);
+            ctx.lineTo(x0 + w, y0 + s);
+            ctx.lineTo(x0 + w - s, y0);
+            ctx.closePath();
+            ctx.fillStyle = '#000';
+            ctx.fill();
         }
 
         // Grid lines painted over the cell's outermost pixels, as gridLines
@@ -1569,7 +1668,7 @@ class CanvasRenderer {
             // whether inverse is possible)
             const view = this.editView();
             this.toolbar.setColors(view === 'paper' ? this.fgColor : fg, view === 'ink' ? this.bgColor : bg);
-            if (view !== 'paper') this.toolbar.setStyle(!!cell.bold, inverse);
+            if (view !== 'paper') this.toolbar.setStyle(!!cell.bold, inverse, !!cell.blink);
         }
     }
 
@@ -1914,6 +2013,7 @@ class CanvasRenderer {
     updateSelectionDisplay() {
         this.setOverlay('selection', this.selection ? [this.selection] : []);
         this.updatePointerInfo(this._lastPointerEvent);
+        if (this.onSelection) this.onSelection();
     }
 
     clearSelection() {
@@ -1926,6 +2026,7 @@ class CanvasRenderer {
     updateSubpixelSelectionDisplay() {
         this.setOverlay('subpixel-selection', this.subpixelSelection ? [this.subpixelSelection] : [], true);
         this.updatePointerInfo(this._lastPointerEvent);
+        if (this.onSelection) this.onSelection();
     }
 
     clearSubpixelSelection() {
@@ -2582,7 +2683,8 @@ class CanvasRenderer {
             fg: { ...cell.fg },
             bg: { ...cell.bg },
             bold: !!cell.bold,
-            inverse: !!cell.inverse
+            inverse: !!cell.inverse,
+            blink: !!cell.blink
         };
     }
 
@@ -2639,6 +2741,8 @@ class CanvasRenderer {
         if (view !== 'paper' && !data.paperOnly) {
             setCellSubpixel(cell, row, col, data.filled, BLOCK_ROWS);
             if (data.fg) Object.assign(cell, { fg: { ...data.fg }, bold: data.bold, inverse: data.inverse });
+            // A lit subpixel brings its blink; an unlit one has none to bring
+            if (data.fg && data.filled) cell.blink = !!data.blink;
         }
         if (view !== 'ink' && data.bg) cell.bg = { ...data.bg };
     }
@@ -2721,7 +2825,7 @@ class CanvasRenderer {
         const paper = this.paperColor();
         const inverse = filled && this.blockInverse();
         if (cell.type === 'block' && cellSubpixelAt(cell, row, col, BLOCK_ROWS) === filled && colorKeeps(cell.bg, paper) &&
-            (!filled || colorKeeps(cell.fg, this.inkColor())) && !cell.bold && !!cell.inverse === inverse) {
+            (!filled || (colorKeeps(cell.fg, this.inkColor()) && !!cell.blink === this.blink)) && !cell.bold && !!cell.inverse === inverse) {
             return null;
         }
 

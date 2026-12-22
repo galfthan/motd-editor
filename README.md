@@ -37,6 +37,14 @@ npx serve web
   the terminal's own, an exact #rrggbb, or keep (leave each cell's colour as
   it is); bold for text, inverse for characters and subpixels (it swaps
   the terminal's own colours, so it needs one of them)
+- Blink: with Blink on, what you draw blinks (slow blink, `ESC[5m`): the
+  terminal shows and hides the cell's ink about once a second, the paper
+  stays. It is per cell, so all of a cell's lit subpixels blink together.
+  Select cells and use Blink on / Blink off to change only that on art
+  already drawn. The canvas blinks as a terminal would; the blink menu in
+  the status bar pauses it on either frame (ink shown or hidden), with the
+  blinking cells marked in a corner. Some terminals never blink (Alacritty,
+  kitty) or only when allowed (iTerm2), so the art should read well without
 - Autosave: the canvas is kept in the browser and comes back when you reopen
   the editor (Export saves a file). Tabs of the same editor share it: the
   last one changed wins

@@ -10,8 +10,9 @@ function defaultBG() {
 }
 
 // A cell: what it shows (subpixels, or a character), its colours, and its
-// text style: bold, and inverse (fg and bg swapped as the terminal shows it,
-// which follows the terminal's own colours where they are "default")
+// text style: bold, inverse (fg and bg swapped as the terminal shows it,
+// which follows the terminal's own colours where they are "default") and
+// blink (the terminal shows and hides its ink, in terminals that blink)
 function createCell() {
     return {
         type: 'block',
@@ -20,7 +21,8 @@ function createCell() {
         subpixels: patternToSubpixels(0),
         charCode: 0,
         bold: false,
-        inverse: false
+        inverse: false,
+        blink: false
     };
 }
 
@@ -51,6 +53,8 @@ function setCellSubpixel(cell, row, col, filled, rows = 3) {
         cell.subpixels = resampleSubpixels(cell.subpixels, rows);
     }
     cell.subpixels[row][col] = filled;
+    // With no ink left there is nothing to blink
+    if (!filled && cell.blink && !cell.subpixels.some(r => r.some(Boolean))) cell.blink = false;
 }
 
 // Whether a block cell's area at subpixel (row, col) of a `rows`-high grid
@@ -124,6 +128,7 @@ function claimWideTail(cells, x, y) {
     tail.bg = { ...row[x].bg };
     tail.bold = !!row[x].bold;
     tail.inverse = !!row[x].inverse;
+    tail.blink = !!row[x].blink;
 }
 
 // Set cell (x, y) to a character, keeping wide chars consistent
@@ -155,13 +160,14 @@ function placeCell(cells, x, y, src) {
 // NFC normalisation, variation selectors, ZWJ) have no cell and are dropped.
 function charsToRow(chars) {
     const row = [];
-    for (const { code, fg, bg, bold, inverse } of chars) {
+    for (const { code, fg, bg, bold, inverse, blink } of chars) {
         if (charWidth(code) === 0) continue;
         const cell = createCell();
         cell.fg = { ...fg };
         cell.bg = { ...bg };
         cell.bold = !!bold;
         cell.inverse = !!inverse;
+        cell.blink = !!blink;
         setCellChar(cell, code);
         row.push(cell);
         if (isWideHead(cell)) {
@@ -253,13 +259,13 @@ function sgrColorParams(color, isBg) {
 // trailing ones are left out of exports (opening the file gives them back),
 // so lines don't wrap in terminals narrower than the canvas
 function visibleLength(row) {
-    const blank = (c) => cellToChar(c) === ' ' && c.fg.default && c.bg.default && !c.bold && !c.inverse;
+    const blank = (c) => cellToChar(c) === ' ' && c.fg.default && c.bg.default && !c.bold && !c.inverse && !c.blink;
     let n = row.length;
     while (n > 0 && blank(row[n - 1])) n--;
     return n;
 }
 
-const SGR_DEFAULT = { fg: defaultFG(), bg: defaultBG(), bold: false, inverse: false };
+const SGR_DEFAULT = { fg: defaultFG(), bg: defaultBG(), bold: false, inverse: false, blink: false };
 
 // The shortest SGR sequence ('' if none) that takes the terminal from
 // `state` to a cell's colours and style: the changes, or a reset and what
@@ -269,6 +275,7 @@ function sgrTo(state, cell) {
         const p = [];
         if (cell.bold !== from.bold) p.push(cell.bold ? '1' : '22');
         if (cell.inverse !== from.inverse) p.push(cell.inverse ? '7' : '27');
+        if (cell.blink !== from.blink) p.push(cell.blink ? '5' : '25');
         if (!colorsEqual(cell.fg, from.fg)) p.push(sgrColorParams(cell.fg, false));
         if (!colorsEqual(cell.bg, from.bg)) p.push(sgrColorParams(cell.bg, true));
         return p;
@@ -292,11 +299,11 @@ function canvasToANSI(canvas) {
         for (let x = 0; x < length; x++) {
             const cell = row[x];
             if (cell.type === 'wide-tail') continue;
-            const now = { fg: cell.fg, bg: cell.bg, bold: !!cell.bold, inverse: !!cell.inverse };
+            const now = { fg: cell.fg, bg: cell.bg, bold: !!cell.bold, inverse: !!cell.inverse, blink: !!cell.blink };
             line += sgrTo(state, now) + cellToChar(cell);
             state = now;
         }
-        const plain = !state.bold && !state.inverse && state.fg.default && state.bg.default;
+        const plain = !state.bold && !state.inverse && !state.blink && state.fg.default && state.bg.default;
         lines.push(plain ? line : line + '\x1b[m');
     }
     return lines.join('\n') + '\n';

@@ -54,13 +54,14 @@ function unpackColor(v) {
 }
 
 // Cell type in the low 3 bits, the subpixel pattern (up to 8 bits) above
-// them, then bold, inverse and the subpixel rows (2-4)
-const BOLD_BIT = 1 << 11, INVERSE_BIT = 1 << 12, ROWS_SHIFT = 13;
+// them, then bold, inverse, the subpixel rows (2-4) and blink
+const BOLD_BIT = 1 << 11, INVERSE_BIT = 1 << 12, ROWS_SHIFT = 13, BLINK_BIT = 1 << 16;
 
 function packTypeAndSubpixels(cell) {
     let v = CELL_TYPES.indexOf(cell.type) | (subpixelsToPattern(cell.subpixels) << 3);
     if (cell.bold) v |= BOLD_BIT;
     if (cell.inverse) v |= INVERSE_BIT;
+    if (cell.blink) v |= BLINK_BIT;
     return v | (cell.subpixels.length << ROWS_SHIFT);
 }
 
@@ -83,7 +84,8 @@ function cellFromRecord(recs, i) {
         subpixels: patternToSubpixels((v >> 3) & 255, (v >> ROWS_SHIFT) & 7),
         charCode: recs[i + 3],
         bold: (v & BOLD_BIT) !== 0,
-        inverse: (v & INVERSE_BIT) !== 0
+        inverse: (v & INVERSE_BIT) !== 0,
+        blink: (v & BLINK_BIT) !== 0
     };
 }
 

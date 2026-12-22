@@ -57,7 +57,7 @@ function withState(state, fn) {
 
 // The colours and text style an operation draws with
 function colorState(a) {
-    return { fgColor: parseColor(a.fg, defaultFG), bgColor: parseColor(a.bg, defaultBG), bold: !!a.bold, inverse: !!a.inverse, clearOtherInk: !!a.clear_other_ink };
+    return { fgColor: parseColor(a.fg, defaultFG), bgColor: parseColor(a.bg, defaultBG), bold: !!a.bold, inverse: !!a.inverse, blink: !!a.blink, clearOtherInk: !!a.clear_other_ink };
 }
 
 // x, y, width, height (all optional) clipped to the canvas
@@ -177,8 +177,9 @@ function setSize(a) {
 
 // A PNG (base64) of the cells in `rect`, drawn by the editor's own code
 // with the grid and terminal colours asked for, `scale` image px per CSS px,
-// with optional rulers and a line every 10th cell
-function renderPNG(rect, scale, rulers, grid, light, view = 'both') {
+// with optional rulers and a line every 10th cell. Blinking cells are shown
+// still: with their ink, or with `blinkOff` without it.
+function renderPNG(rect, scale, rulers, grid, light, view = 'both', blinkOff = false) {
     const cells = [];
     for (let y = rect.y1; y <= rect.y2; y++) {
         const row = r.canvas.cells[y];
@@ -201,7 +202,7 @@ function renderPNG(rect, scale, rulers, grid, light, view = 'both') {
     let src;
     try {
         // At the output's scale, not the editor's zoom
-        src = withState({ _scaleX: scale, _scaleY: scale }, () => r.drawCellsImage(cells, rect, undefined, true).image);
+        src = withState({ _scaleX: scale, _scaleY: scale, blinkHidden: blinkOff, blinkMarks: false }, () => r.drawCellsImage(cells, rect, undefined, true).image);
     } finally {
         r.showGrid = shown.showGrid;
         r.view = shown.view;
@@ -258,6 +259,7 @@ const OPS = {
                 bg: colorName(r.bgColor),
                 bold: r.bold,
                 inverse: r.inverse,
+                blink: r.blink,
                 selection: r.selection,
                 subpixel_selection: r.subpixelSelection,
                 text_cursor: r.textCursor,
@@ -292,10 +294,10 @@ const OPS = {
             // Keep the image within about 1600px on its longer side
             const scale = Math.min((a.cell_px || CELL_W) / CELL_W, 1600 / Math.max(w, h));
             return {
-                image: renderPNG(rect, scale, rulers, grid, light, a.view == null ? 'both' : checkView(a.view)),
+                image: renderPNG(rect, scale, rulers, grid, light, a.view == null ? 'both' : checkView(a.view), !!a.blink_off),
                 info: `Cells x ${rect.x1}-${rect.x2}, y ${rect.y1}-${rect.y2}, ` +
                     `${(CELL_W * scale).toFixed(1)}x${(CELL_H * scale).toFixed(1)} px each (aspect ${aspect.toFixed(3)}), ` +
-                    `${light ? 'light' : 'dark'} terminal${grid ? ', with cell grid' : ''}.` +
+                    `${light ? 'light' : 'dark'} terminal${grid ? ', with cell grid' : ''}${a.blink_off ? ', blinking cells without their ink' : ''}.` +
                     (rulers ? ' Rulers and blue lines mark every 10th cell.' : '')
             };
         } finally {
@@ -324,6 +326,7 @@ const OPS = {
                     const item = { x: x1 + dx, y: y1 + dy, char, fg: colorName(cell.fg), bg: colorName(cell.bg) };
                     if (cell.bold) item.bold = true;
                     if (cell.inverse) item.inverse = true;
+                    if (cell.blink) item.blink = true;
                     out.push(item);
                 }));
                 return out;
@@ -449,6 +452,15 @@ const OPS = {
         }, () => r.commitLine());
         const rect = normRect({ x: a.x1, y: a.y1 }, { x: a.x2, y: a.y2 });
         flash(subpixel ? subpixelToCellRect(rect) : rect);
+    },
+
+    set_blink(a) {
+        if (r.editView() === 'paper') throw new Error('blink is ink: use edit ink or both');
+        const rect = argRect(a);
+        const changed = r.setBlink(rect, !!a.blink);
+        if (!changed) return a.blink ? 'nothing changed: no cells with ink there that don\'t blink already' : 'nothing changed: no blinking cells there';
+        flash(rect);
+        return `${changed} cell${changed === 1 ? '' : 's'} ${a.blink ? 'now blink' : 'no longer blink'}`;
     },
 
     fill(a) {
