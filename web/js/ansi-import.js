@@ -46,7 +46,7 @@ const ansiRegex = /\x1b\[([0-?]*)([ -\/]*)([@-~])/g;
 
 // SGR state: the colours and style text gets
 function initialSGR() {
-    return { fg: defaultFG(), bg: defaultBG(), bold: false, inverse: false };
+    return { fg: defaultFG(), bg: defaultBG(), bold: false, inverse: false, blink: false };
 }
 
 function parseLine(line) {
@@ -98,7 +98,7 @@ function parseExtendedColor(parts, i) {
 }
 
 function parseCodes(codes, state) {
-    let { fg, bg, bold, inverse } = state;
+    let { fg, bg, bold, inverse, blink } = state;
 
     if (codes === '' || codes === '0') return initialSGR();
 
@@ -110,7 +110,7 @@ function parseCodes(codes, state) {
 
         switch (code) {
             case 0:
-                ({ fg, bg, bold, inverse } = initialSGR());
+                ({ fg, bg, bold, inverse, blink } = initialSGR());
                 break;
             case 1:
                 bold = true;
@@ -123,6 +123,13 @@ function parseCodes(codes, state) {
                 break;
             case 27:
                 inverse = false;
+                break;
+            case 5:
+            case 6: // rapid blink: few terminals tell it from slow
+                blink = true;
+                break;
+            case 25:
+                blink = false;
                 break;
             case 39:
                 fg = defaultFG();
@@ -155,7 +162,7 @@ function parseCodes(codes, state) {
         i++;
     }
 
-    return { fg, bg, bold, inverse };
+    return { fg, bg, bold, inverse, blink };
 }
 
 // ANSI text as rows of cells, each as long as its line (wide chars take two

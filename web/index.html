@@ -191,6 +191,11 @@
                             <button class="ink-only" data-tool-set="select-subpixel" aria-pressed="false">Subpixels</button>
                         </div>
                         <div class="pixels-row ink-only" data-pixels-in="selection"></div>
+                        <span class="label ink-only">Selected cells</span>
+                        <div class="image-fit ink-only">
+                            <button class="btn small" data-selection-blink="true" title="Make the selected cells blink (those with ink); nothing else about them changes">Blink on</button>
+                            <button class="btn small" data-selection-blink="false" title="Stop the selected cells blinking">Blink off</button>
+                        </div>
                         <p class="hint help">Drag to select, then <kbd>⌘C</kbd> copy, <kbd>⌘X</kbd> cut, <kbd>⌘V</kbd> paste. Paste or drop an image and scroll to scale it before placing.</p>
                     </section>
 
@@ -268,6 +273,7 @@
                         <div class="segmented wide style-toggles" role="group" aria-label="Text style">
                             <button data-style-toggle="bold" aria-pressed="false" title="Bold text. Many terminals also show the 16 basic colours brighter when bold."><strong>B</strong> Bold</button>
                             <button data-style-toggle="inverse" aria-pressed="false" title="Swap the terminal's own colours, so this follows dark and light themes. Needs ink or paper set to Terminal: with exact colours it's the same as Swap."><span class="inverse-icon" aria-hidden="true"></span>Inverse</button>
+                            <button data-style-toggle="blink" aria-pressed="false" title="What you draw blinks: its ink shows and hides about once a second, the paper stays. A whole cell blinks, so all its lit subpixels do. Some terminals never blink: the art should read well without.">Blink</button>
                         </div>
                         <div class="palette" id="palette" aria-label="Terminal colours"></div>
                         <div class="color-actions">
@@ -303,6 +309,14 @@
             <div class="statusbar card">
                 <span id="cursor-pos" class="cursor-pos" title="Pointer position (cell x, y from the top-left; sub: subpixel) and selection size"></span>
                 <span id="status"></span>
+                <div class="menu up" id="blink-menu">
+                    <button class="menu-trigger aspect-trigger" aria-haspopup="true" aria-expanded="false" title="How blinking cells are shown">blink <span id="blink-value">play</span></button>
+                    <div class="menu-list" role="menu">
+                        <button data-blink-preview="play" role="menuitemradio" aria-checked="false">Play: blink as in a terminal</button>
+                        <button data-blink-preview="on" role="menuitemradio" aria-checked="false">Paused, ink shown<kbd>marked</kbd></button>
+                        <button data-blink-preview="off" role="menuitemradio" aria-checked="false">Paused, ink hidden<kbd>marked</kbd></button>
+                    </div>
+                </div>
                 <div class="menu up" id="aspect-menu">
                     <button class="menu-trigger aspect-trigger" aria-haspopup="true" aria-expanded="false" title="Cell shape (width ÷ height) of the terminal to preview">cells <span id="aspect-value">0.50</span></button>
                     <div class="menu-list" role="menu">

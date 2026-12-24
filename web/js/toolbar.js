@@ -200,6 +200,7 @@ class Toolbar {
         this.setupTools();
         this.setupColors();
         this.setupStyle();
+        this.setupBlink();
         this.setupImagePanel();
         this.setupViews();
         this.setupPastePanel();
@@ -273,7 +274,7 @@ class Toolbar {
             case 'zoom-reset': this.setZoom(1); break;
             case 'swap-colors': if (r.view === 'both') this.setColors(r.bgColor, r.fgColor); break;
             case 'default-colors':
-                this.setStyle(false, false);
+                this.setStyle(false, false, false);
                 this.setColors(defaultFG(), defaultBG());
                 break;
             case 'pick': this.setTool('pick'); break;
@@ -894,15 +895,43 @@ class Toolbar {
         document.querySelectorAll('[data-style-toggle]').forEach(btn => btn.addEventListener('click', () => {
             const r = this.renderer;
             if (btn.dataset.styleToggle === 'bold') this.setStyle(!r.bold, this.wantInverse);
+            else if (btn.dataset.styleToggle === 'blink') this.setStyle(r.bold, this.wantInverse, !r.blink);
             else this.setStyle(r.bold, !r.inverse);
         }));
     }
 
-    // Make bold / inverse the style drawn characters get, and show it
-    setStyle(bold, inverse) {
+    // Make bold / inverse / blink the style drawn cells get, and show it
+    setStyle(bold, inverse, blink = this.renderer.blink) {
         this.renderer.bold = bold;
+        this.renderer.blink = blink;
         this.wantInverse = inverse;
         this.showStyle();
+    }
+
+    // --- Blink: its preview (the status bar's blink menu) and the
+    // selection's Blink on / off ---
+
+    setupBlink() {
+        const r = this.renderer;
+        const key = 'motd-editor.blinkPreview';
+        const items = [...document.querySelectorAll('[data-blink-preview]')];
+        const names = { play: 'play', on: 'shown', off: 'hidden' };
+        this.setBlinkPreview = (mode, save = true) => {
+            r.setBlinkPreview(mode);
+            items.forEach(b => b.setAttribute('aria-checked', String(b.dataset.blinkPreview === mode)));
+            document.getElementById('blink-value').textContent = names[mode];
+            if (save) saveSetting(key, mode);
+        };
+        items.forEach(b => b.addEventListener('click', () => this.setBlinkPreview(b.dataset.blinkPreview)));
+        // Still, for those who asked their system for less motion
+        const still = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        const saved = loadSetting(key);
+        this.setBlinkPreview(saved in names ? saved : still ? 'on' : 'play', false);
+
+        const buttons = [...document.querySelectorAll('[data-selection-blink]')];
+        buttons.forEach(b => b.addEventListener('click', () => r.blinkSelection(b.dataset.selectionBlink === 'true')));
+        r.onSelection = () => buttons.forEach(b => { b.disabled = !r.selectedCells(); });
+        r.onSelection();
     }
 
     // Bold is for text (glyphs, emoji and box drawing don't show it): shown
@@ -911,7 +940,8 @@ class Toolbar {
     // subpixel boxes and lines; in the Both view, as it puts the ink where
     // the paper shows). It only does something with a Terminal (or keep)
     // colour, as the view draws them: with two exact ones it's a swap.
-    // It is off while it can't apply, and back after.
+    // It is off while it can't apply, and back after. Blink goes with all
+    // of them.
     styleState() {
         const r = this.renderer;
         const exact = (c) => !c.default && !c.keep;
@@ -933,6 +963,7 @@ class Toolbar {
         const inverse = document.querySelector('[data-style-toggle="inverse"]');
         inverse.setAttribute('aria-pressed', String(r.inverse));
         inverse.disabled = !canInvert;
+        document.querySelector('[data-style-toggle="blink"]').setAttribute('aria-pressed', String(r.blink));
     }
 
     // --- Autosave: the canvas is kept in this browser (as ANSI text, with
@@ -1248,6 +1279,14 @@ class Toolbar {
             ['Colour', "Reset to the terminal's colours", '', act('default-colors')],
             ...(r.tool === 'text' ? [['Style', r.bold ? 'Bold off' : 'Bold on', '', () => this.setStyle(!r.bold, this.wantInverse)]] : []),
             ...((style.chars || style.blocks) && style.canInvert ? [['Style', r.inverse ? 'Inverse off' : 'Inverse on', '', () => this.setStyle(r.bold, !r.inverse)]] : []),
+            ...(style.chars || style.blocks ? [['Style', r.blink ? 'Blink off' : 'Blink on', '', () => this.setStyle(r.bold, this.wantInverse, !r.blink)]] : []),
+            ...(r.selectedCells() && r.view !== 'paper' ? [
+                ['Edit', 'Selection: blink on', '', () => r.blinkSelection(true)],
+                ['Edit', 'Selection: blink off', '', () => r.blinkSelection(false)]
+            ] : []),
+            ['View', 'Blink preview: play', '', () => this.setBlinkPreview('play')],
+            ['View', 'Blink preview: paused, ink shown', '', () => this.setBlinkPreview('on')],
+            ['View', 'Blink preview: paused, ink hidden', '', () => this.setBlinkPreview('off')],
             ['View', 'See and edit only the ink', '', () => this.setView('ink')],
             ['View', 'See and edit only the paper', '', () => this.setView('paper')],
             ['View', 'See and edit ink and paper', '', () => this.setView('both')],
